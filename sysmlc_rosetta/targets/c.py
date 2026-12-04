@@ -455,6 +455,29 @@ class CTarget(LfTarget):
         return f"(interval_t)(({seconds}) * 1e9)"
 
     @override
+    def bind_calculated_time(
+        self, seconds_expr: str, *, relative: bool
+    ) -> Body:
+        min_time_ns = "0" if relative else "-0x1p63"
+        ns = "(interval_t)_sysmlc_trigger_time_ns"
+        return (
+            _local(
+                "double", "_sysmlc_trigger_time_ns", f"({seconds_expr}) * 1e9"
+            ),
+            self.check(
+                f"_sysmlc_trigger_time_ns >= {min_time_ns} && _sysmlc_trigger_time_ns < 0x1p63",
+                "invalid calculated time trigger",
+            ),
+            self.bind_after(ns)
+            if relative
+            else _local(
+                "interval_t",
+                "_at_delta",
+                f"_sysmlc_trigger_time_ns < 0 ? -1 : {ns} - {self.elapsed()}",
+            ),
+        )
+
+    @override
     def bind_after(self, delay_ns: str) -> Stmt:
         return _local("interval_t", "_after_ns", delay_ns)
 

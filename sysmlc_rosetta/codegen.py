@@ -4,7 +4,7 @@ from abc import abstractmethod
 from typing import TYPE_CHECKING, override
 
 import syside
-from sysmlc.codegen.expression import ExpressionCodeGen
+from sysmlc.codegen.calculations import CalculationCodeGen, CalculationHelpers
 from sysmlc.codegen.python import (
     PythonCodeGen,
     payload_fields,
@@ -73,6 +73,7 @@ class PreambleNeeds:
         self.uses_math = False
         self.uses_logging = False
         self.types_module: str | None = None
+        self.calculations: CalculationHelpers = {}
         self.external: list[ForeignArtifact] = []
         self.constraints: dict[tuple[str, int], LfConstraint] = {}
         self.width = WidthAnalysis()
@@ -185,7 +186,7 @@ class PreambleNeeds:
         return lines
 
 
-class LfActions(ExpressionCodeGen):
+class LfActions(CalculationCodeGen):
     """Reaction-body translation shared by the Python and C generators.
 
     A language's generator mixes this in ahead of its expression generator,
@@ -210,15 +211,30 @@ class LfActions(ExpressionCodeGen):
         local_names: frozenset[str],
         port_signals: frozenset[str],
         payload_bindings: dict[syside.Feature, str] | None,
+        attribute_features: dict[str, frozenset[syside.Feature]] | None,
     ) -> None:
         """Record the generator's scope; see the subclasses' arguments."""
+        self.bind_calculations(needs.calculations)
         self._needs = needs
         self._used_external = needs.used_external
         self._attribute_names = attribute_names
+        self._attribute_features = attribute_features
         self._self_prefix = self_prefix
         self._local_names = local_names
         self._port_signals = port_signals
         self._payload_bindings = payload_bindings or {}
+
+    @override
+    def _state_attribute(self, field: syside.AttributeUsage) -> str:
+        return self._needs.target.var(self._require_attribute(field, field))
+
+    def initialize_attribute(self, name: str, value: str) -> Stmt:
+        """Assign a machine attribute before its startup actions execute."""
+        return Stmt(
+            self._render_assignment_statement(
+                self._needs.target.var(name), value
+            )
+        )
 
     @override
     def render_expression(self, expr: syside.Expression) -> str:
@@ -261,7 +277,7 @@ class LfActions(ExpressionCodeGen):
         name = ref.name
         if name in self._local_names or not self._self_prefix:
             return name
-        self._require_attribute(name, expr)
+        self._require_attribute(ref, expr)
         return self._needs.target.var(name)
 
     @override
@@ -280,15 +296,14 @@ class LfActions(ExpressionCodeGen):
             ValueError: If the assignment target has no resolved feature.
         """
         path = super().render_assignment_target(assign)
-        self._require_attribute(path.split(".")[0], assign)
         return self._needs.target.var(path)
 
+    @override
+    def _assignment_base_name(self, feature: syside.Feature) -> str:
+        return self._require_attribute(feature, feature)
+
     def _action_write_target(self, feature: syside.Feature) -> str:
-        slot = feature.name
-        if slot is None:
-            raise ValueError("action target has no name")
-        self._require_attribute(slot, feature)
-        return self._needs.target.var(slot)
+        return self._needs.target.var(self._assignment_base_name(feature))
 
     def _action_local_type(self, local: Local) -> tuple[str, str] | None:
         return None
@@ -480,14 +495,27 @@ class LfActions(ExpressionCodeGen):
     def _enum_literal(self, literal: syside.EnumerationUsage) -> str:
         """The language's spelling of an enumeration literal."""
 
-    def _require_attribute(self, name: str, node: syside.Element) -> None:
-        if name not in self._attribute_names:
+    def _require_attribute(
+        self, feature: syside.Feature, node: syside.Element
+    ) -> str:
+        name = feature.name
+        if name is None:
+            raise ValueError("attribute reference has no name")
+        declarations = (
+            self._attribute_features.get(name)
+            if self._attribute_features is not None
+            else None
+        )
+        if name not in self._attribute_names or (
+            declarations is not None and feature not in declarations
+        ):
             raise UnsupportedConstructError(
                 f"reference to {name!r} does not resolve to a bound "
                 "attribute; referencing an accept payload or any other "
                 "non-attribute feature is not supported by rosetta yet.",
                 node=node,
             )
+        return name
 
 
 class LfPythonCodeGen(LfActions, PythonCodeGen):
@@ -514,6 +542,8 @@ class LfPythonCodeGen(LfActions, PythonCodeGen):
         local_names: Names explicitly in scope as plain locals.
             Payload bindings use source feature identity instead.
         payload_bindings: Source payload features mapped to delivered values.
+        attribute_features: Known declarations by attribute name; omitted
+            names use synthetic storage.
         port_signals: Signals a connected peer accepts, so a ``via`` send of
             one sets the LF output port; a ``via`` send of any other signal
             is dropped and recorded in ``needs.undeliverable_sends``.
@@ -529,6 +559,7 @@ class LfPythonCodeGen(LfActions, PythonCodeGen):
         local_names: frozenset[str] = frozenset(),
         port_signals: frozenset[str] = frozenset(),
         payload_bindings: dict[syside.Feature, str] | None = None,
+        attribute_features: dict[str, frozenset[syside.Feature]] | None = None,
     ) -> None:
         needs = needs if needs is not None else PreambleNeeds()
         super().__init__(
@@ -550,6 +581,7 @@ class LfPythonCodeGen(LfActions, PythonCodeGen):
             local_names=local_names,
             port_signals=port_signals,
             payload_bindings=payload_bindings,
+            attribute_features=attribute_features,
         )
 
     @override

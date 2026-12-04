@@ -9,6 +9,7 @@ import syside
 from sysmlc.codegen.python import payload_signature
 from sysmlc.codegen.structured import constructed_payload_definition
 from sysmlc.errors import UnsupportedConstructError
+from sysmlc.semantics import calculations
 from sysmlc.semantics.statemachine import action_calls, transitions
 from sysmlc.semantics.statemachine.driver import StateMachineDriver
 from sysmlc.semantics.statemachine.facts import (
@@ -94,31 +95,6 @@ _CODEGENS: dict[str, type[LfCodeGen]] = {
     "c": LfCCodeGen,
     "uc": LfCCodeGen,
 }
-
-
-def _referenced_names(expr: syside.Expression) -> frozenset[str]:
-    """Return the names of every feature ``expr`` reads, nested ones too.
-
-    A reference whose referent is itself an expression (the lazily
-    evaluated branches of ``if ? :``) is followed. A feature chain
-    (``p.v``) contributes its head operand (``p``), the attribute of the
-    scope that a write to ``p`` or ``p.v`` assigns.
-    """
-    names: set[str] = set()
-    pending: list[syside.Expression] = [expr]
-    while pending:
-        node = pending.pop()
-        if isinstance(node, syside.FeatureReferenceExpression):
-            ref = node.referent
-            if isinstance(ref, syside.Expression):
-                pending.append(ref)
-            elif ref is not None and ref.name is not None:
-                names.add(ref.name)
-            continue
-        operands = getattr(node, "operands", None)
-        if operands is not None:
-            pending.extend(operands.collect())
-    return frozenset(names)
 
 
 def _scope_of(path: str) -> str:
@@ -251,6 +227,7 @@ class RosettaBuilder:
         self._codegen = self._codegen_type(frozenset(), needs=self._needs)
         self._attributes: list[AttributeBinding] = []
         self._attribute_names: frozenset[str] = frozenset()
+        self._attribute_features: dict[str, frozenset[syside.Feature]] = {}
         self._has_when: bool = False
         self._root: StateFact | None = None
         self._facts: dict[str, StateFact] = {}
@@ -297,6 +274,11 @@ class RosettaBuilder:
         self._action_block = 0
 
     # -- TargetBuilder protocol --
+
+    @property
+    def external_calculations(self) -> frozenset[str]:
+        """Names resolved to a selected external implementation."""
+        return self._codegen.external_calculations
 
     def bind_attribute(self, binding: AttributeBinding) -> None:
         """Buffer a root-scope attribute (state-scoped ones are rejected)."""
@@ -345,6 +327,15 @@ class RosettaBuilder:
         self._attribute_names = frozenset(
             binding.name for binding in self._attributes
         )
+        self._attribute_features = {
+            binding.name: frozenset(
+                feature
+                for feature in (binding.feature, binding.source_feature)
+                if feature is not None
+            )
+            for binding in self._attributes
+            if binding.feature is not None or binding.source_feature is not None
+        }
         self._has_when = any(
             isinstance(t.trigger, WhenTrigger) for t in self._transitions
         )
@@ -399,7 +390,7 @@ class RosettaBuilder:
                 "the state definition declares no substates."
             )
         self._reactors.append(
-            self._with_constraint_checks(
+            self._with_initialization_and_checks(
                 self._with_change_notifications(machine)
             )
         )
@@ -418,10 +409,12 @@ class RosettaBuilder:
             program = finalize(program, self._needs)
         return program
 
-    def _with_constraint_checks(self, machine: Reactor) -> Reactor:
-        """Weave asserted-constraint checks into the machine reactor.
+    def _with_initialization_and_checks(self, machine: Reactor) -> Reactor:
+        """Initialize machine values and weave asserted-constraint checks.
 
-        Each root-scope ``assert constraint`` renders as the target's check
+        Runtime initializers execute together before startup constraint
+        checks and the machine's entry actions. Each root-scope
+        ``assert constraint`` renders as the target's check
         placed (1) in a dedicated startup reaction — so a bad initial (or
         overridden) value aborts immediately — and (2) right after every
         statement that assigns an attribute the constraint's expression
@@ -444,9 +437,32 @@ class RosettaBuilder:
             if fact.is_negated:
                 rendered = self._target.negate(rendered)
             check = self._target.check(rendered, message)
-            names = _referenced_names(fact.expression) & self._attribute_names
+            names = (
+                frozenset(
+                    read.name
+                    for read in calculations.dependencies(
+                        fact.expression, self.external_calculations
+                    )
+                    if isinstance(read, syside.Feature)
+                    and read.name is not None
+                )
+                & self._attribute_names
+            )
             checks.append((check, names))
-        if not checks:
+        initializers: list[Node] = []
+        for binding in self._attributes:
+            if binding.initialize_on_activation:
+                value = self._codegen.render_value(
+                    binding.value, self._register_definition
+                )
+                if value is None:
+                    raise UnsupportedConstructError(
+                        f"attribute {binding.name!r} requires an initial value"
+                    )
+                initializers.append(
+                    self._codegen.initialize_attribute(binding.name, value)
+                )
+        if not checks and not initializers:
             return machine
 
         def patched(reaction: Reaction) -> Reaction:
@@ -459,7 +475,13 @@ class RosettaBuilder:
 
         reactions = tuple(patched(r) for r in machine.reactions)
         startup = tuple(check for check, _ in checks)
-        reactions += (Reaction(("startup",), (), stored(startup)),)
+        if initializers:
+            reactions = (
+                Reaction(("startup",), (), stored((*initializers, *startup))),
+                *reactions,
+            )
+        else:
+            reactions += (Reaction(("startup",), (), stored(startup)),)
         modes = tuple(
             replace(mode, reactions=tuple(patched(r) for r in mode.reactions))
             for mode in machine.modes
@@ -856,10 +878,16 @@ class RosettaBuilder:
         parameters: list[Parameter] = []
         state_vars: list[StateVar] = []
         for binding in self._attributes:
-            rendered = self._render_value(binding.value)
+            dynamic = binding.initialize_on_activation
+            rendered = None if dynamic else self._render_value(binding.value)
             declared = self._target.attribute_type(binding)
             ctype = None if declared is None else declared[0]
             if binding.direction is AttributeDirection.IN:
+                if dynamic:
+                    raise UnsupportedConstructError(
+                        f"LF parameter {binding.name!r} requires a default known before reactor startup",
+                        node=binding.source_feature,
+                    )
                 if rendered is None:
                     raise UnsupportedConstructError(
                         f"`in` attribute {binding.name!r} has no default "
@@ -871,6 +899,14 @@ class RosettaBuilder:
                     f"`out` attribute {binding.name!r} cannot be mapped; "
                     "rosetta does not yet generate output ports for "
                     "directed attributes. Drop the direction keyword."
+                )
+            elif dynamic:
+                state_vars.append(
+                    StateVar(
+                        binding.name,
+                        declared[1] if declared else "None",
+                        type=ctype,
+                    )
                 )
             elif rendered is not None:
                 state_vars.append(StateVar(binding.name, rendered, type=ctype))
@@ -916,6 +952,7 @@ class RosettaBuilder:
             port_signals=self._port_sigs,
             local_names=local_names,
             payload_bindings=payload_bindings,
+            attribute_features=self._attribute_features,
         )
 
     def _scope_codegen(self, scope: str) -> LfCodeGen:
@@ -1624,7 +1661,16 @@ class RosettaBuilder:
                 )
                 mode_actions.append(LogicalAction(trigger_name))
                 delay = gen.render_expression(after)
-                entry_body.append(lang.bind_after(lang.seconds_to_ns(delay)))
+                if calculations.calls_calculation(
+                    after, self.external_calculations
+                ):
+                    entry_body.extend(
+                        lang.bind_calculated_time(delay, relative=True)
+                    )
+                else:
+                    entry_body.append(
+                        lang.bind_after(lang.seconds_to_ns(delay))
+                    )
                 entry_body.append(lang.schedule(trigger_name, "_after_ns"))
                 delay_ns = "_after_ns"
                 entry_effects.append(trigger_name)
@@ -1659,10 +1705,21 @@ class RosettaBuilder:
             )
             mode_actions.append(LogicalAction(action_name))
             if isinstance(instant, float):
-                instant_ns = str(round(instant * 1e9))
+                entry_body.append(lang.bind_at_delta(str(round(instant * 1e9))))
+            elif calculations.calls_calculation(
+                instant, self.external_calculations
+            ):
+                entry_body.extend(
+                    lang.bind_calculated_time(
+                        gen.render_expression(instant), relative=False
+                    )
+                )
             else:
-                instant_ns = lang.seconds_to_ns(gen.render_expression(instant))
-            entry_body.append(lang.bind_at_delta(instant_ns))
+                entry_body.append(
+                    lang.bind_at_delta(
+                        lang.seconds_to_ns(gen.render_expression(instant))
+                    )
+                )
             entry_body.append(
                 nest(
                     lang.at_delta_reached(),
@@ -2896,7 +2953,14 @@ def finalize(
                 aliases.setdefault(definition.name, []).append(channel)
     return replace(
         program,
-        preamble=tuple(needs.target.preamble_lines(needs)),
+        preamble=(
+            *needs.target.preamble_lines(needs),
+            *(
+                line
+                for helper in needs.calculations.values()
+                for line in helper.source.splitlines()
+            ),
+        ),
         target_options=options,
         types_module_name=needs.types_module if companion else None,
         types_module_lines=tuple(companion),

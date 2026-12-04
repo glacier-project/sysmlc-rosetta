@@ -255,6 +255,22 @@ class PythonTarget(LfTarget):
         return f"int(({seconds}) * 1e9)"
 
     @override
+    def bind_calculated_time(
+        self, seconds_expr: str, *, relative: bool
+    ) -> Body:
+        min_time_ns = "0" if relative else "-9223372036854775808"
+        return (
+            Stmt(f"_sysmlc_trigger_time_ns = ({seconds_expr}) * 1e9"),
+            self.check(
+                f"{min_time_ns} <= _sysmlc_trigger_time_ns < 9223372036854775808",
+                "invalid calculated time trigger",
+            ),
+            self.bind_after("int(_sysmlc_trigger_time_ns)")
+            if relative
+            else self.bind_at_delta("int(_sysmlc_trigger_time_ns)"),
+        )
+
+    @override
     def bind_after(self, delay_ns: str) -> Stmt:
         return Stmt(f"_after_ns = {delay_ns}")
 

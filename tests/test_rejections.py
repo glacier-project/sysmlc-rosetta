@@ -13,7 +13,7 @@ from sysmlc.sysml.loading import load_model
 from sysmlc_models.sm_examples import SM_EXAMPLES_DIR
 
 from sysmlc_rosetta.builder import RosettaBuilder, build_program
-from tests.conftest import FIXTURES_DIR
+from tests.conftest import FIXTURES_DIR, record
 
 
 def _leaf(name: str, parent: str = "Machine") -> StateFact:
@@ -111,6 +111,27 @@ def test_payload_referencing_guard_builds_and_binds() -> None:
     (idle,) = [m for m in program.reactor.modes if m.name == "idle"]
     reading_reaction = idle.reactions[1]
     assert reading_reaction.body[0] == "if Reading.value.value > 0:"
+
+
+def test_manually_bound_attribute_can_be_read_and_written() -> None:
+    facts = record(
+        SM_EXAMPLES_DIR / "sm04-assignment", "SM04::MachineEntryIncrement"
+    )
+    builder = RosettaBuilder("MachineEntryIncrement")
+    builder.bind_attribute(AttributeBinding(scope="", name="counter", value=0))
+    for state in facts.states:
+        builder.add_state(state)
+    idle = next(
+        mode for mode in builder.result().reactor.modes if mode.name == "idle"
+    )
+    assert "self.counter = self.counter + 1" in idle.reactions[0].body
+
+
+@pytest.mark.parametrize("machine", ["QualifiedGuard", "QualifiedInitializer"])
+def test_calculation_cannot_read_other_storage_by_name(machine: str) -> None:
+    model = load_model(FIXTURES_DIR / "functions")
+    with pytest.raises(UnsupportedConstructError, match="count"):
+        build_program(model, f"Functions::{machine}")
 
 
 def test_scoped_attribute_is_rejected() -> None:

@@ -47,6 +47,8 @@ class LfCCodeGen(LfActions, CCodeGen):
         local_names: Names in scope as plain locals.
         port_signals: Signals a connected peer accepts.
         payload_bindings: Source payload features mapped to delivered values.
+        attribute_features: Known declarations by attribute name; omitted
+            names use synthetic storage.
 
     Raises:
         TypeError: If ``needs`` targets another language.
@@ -61,6 +63,7 @@ class LfCCodeGen(LfActions, CCodeGen):
         local_names: frozenset[str] = frozenset(),
         port_signals: frozenset[str] = frozenset(),
         payload_bindings: dict[syside.Feature, str] | None = None,
+        attribute_features: dict[str, frozenset[syside.Feature]] | None = None,
     ) -> None:
         needs = needs if needs is not None else PreambleNeeds(target=CTarget())
         if not isinstance(needs.target, CTarget):
@@ -74,11 +77,37 @@ class LfCCodeGen(LfActions, CCodeGen):
             local_names=local_names,
             port_signals=port_signals,
             payload_bindings=payload_bindings,
+            attribute_features=attribute_features,
         )
 
     @override
     def _action_local_type(self, local: Local) -> tuple[str, str]:
         return self._types.field_type(local.feature), local.name
+
+    @override
+    def _define_calculation(
+        self,
+        function: calc.Calculation,
+        symbol: str,
+        params: dict[syside.Feature, str],
+        locals_: list[tuple[syside.Feature, str, str]],
+        result: str,
+    ) -> str:
+        assert function.result is not None
+        signature = ", ".join(
+            f"{self._types.field_type(p)} {name}" for p, name in params.items()
+        )
+        return "\n".join(
+            [
+                f"static inline {self._types.field_type(function.result)} {symbol}({signature or 'void'}) {{",
+                *(
+                    f"    {self._types.field_type(p)} {name} = {value};"
+                    for p, name, value in locals_
+                ),
+                f"    return {result};",
+                "}",
+            ]
+        )
 
     @override
     def type_symbol(self, definition: syside.Definition) -> str:

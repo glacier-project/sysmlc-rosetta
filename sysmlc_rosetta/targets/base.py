@@ -330,6 +330,12 @@ class LfTarget(ABC):
         """Seconds (a real expression) as an LF interval."""
 
     @abstractmethod
+    def bind_calculated_time(
+        self, seconds_expr: str, *, relative: bool
+    ) -> Body:
+        """Sample seconds once, validate the time domain and bind the timer local."""
+
+    @abstractmethod
     def bind_after(self, delay_ns: str) -> Stmt:
         """Bind the local ``_after_ns`` to an interval."""
 
