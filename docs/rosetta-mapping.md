@@ -457,9 +457,13 @@ not currently supported; scope-local support is planned, §11):
 | composite attribute (`pt : Point`)                        | `Point(x=…)` dataclass initializer (the `Point` dataclass lives in the companion module, §9); usage-local `:>>` redefinitions win over the type's defaults |
 | quantity (`pickDuration : DurationValue default 2 [min]`) | SI float (`120.0`)                                                                                                                                         |
 
-References render as `self.<name>` inside reaction bodies. Initializers
-and parameter defaults always render inside `{= … =}` (lfc parses bare
-non-literals as LF syntax). **Substate scopes see no attributes**: a guard
+References render as `self.<name>` in Python reaction bodies. A machine
+attribute initialized from a scalar calculation can depend on another
+machine attribute or an input parameter. Rosetta evaluates these initial
+values in dependency order at reactor startup, before the machine's entry
+action. LF input parameter defaults must be known before startup.
+
+**Substate scopes see no attributes**: a guard
 or action referencing a machine attribute from inside a composite state
 fails loudly — author models within this limit (per-scope attributes are
 planned, §11).
@@ -469,8 +473,9 @@ forms are Boolean, Integer, Rational and String literals, unary numeric signs,
 symbolic enumeration literals, enumeration literals whose projected values
 satisfy the same literal subset, and literal quantities with standard-library
 units.
-Dynamic bindings and other expressions, including function calls with constant
-results, are unsupported. Whole-value bindings of structured attributes are
+A scalar calculation can supply a bound value if its dependencies are fixed
+and Syside can evaluate it. Dynamic bindings require runtime equality
+maintenance and are rejected. Whole-value bindings of structured attributes are
 also rejected; their fields are otherwise materialized individually.
 
 Whole-value assignments must preserve fixed fields. When the type fixes a field
@@ -790,8 +795,7 @@ call integer helpers instead (§16).
 
 ### Assignment-from-call
 
-The only form in which a function call appears as a transition effect is an
-**assignment-from-call** — the RHS of `do assign x := …`:
+A transition effect can assign the result of a function call:
 
 ```sysml
 do assign x := NumericalFunctions::max(x, 0.0)
@@ -804,8 +808,7 @@ self.x = max(self.x, 0.0)
 ```
 
 The RHS routes through `_emit_invocation` in `LfPythonCodeGen`, which
-resolves the callee against the shared library-function mapping or the
-external registry (below).
+resolves library functions, native calculations and selected external implementations.
 
 **Functions cannot be bare `do` effects.** A SysML `calc def` can only be
 invoked in an expression position; syside rejects a standalone
@@ -830,6 +833,26 @@ model can reference `sysmlc::print`/`sysmlc::log` without an explicit
 import. The library is **not yet mapped by rosetta** — `print`/`log` are
 reserved for the observation layer, where the backend generates the logging
 reaction; the user never writes the invocation.
+
+### Native scalar calculations
+
+Rosetta emits Python or C helpers for the scalar calculations a machine
+calls. A calculation can use named or positional inputs, value-bound
+locals, conditionals and nested calls. It returns either its final
+expression or an explicitly bound result. A named calculation usage
+can supply a result to an expression, for example `current.y`.
+
+Calls can appear in guards, finite actions, change conditions, root
+assertions, machine attribute initializers and time triggers. An
+`accept after` or `accept at` trigger samples the calculation when it is
+armed. The attribute scope rules in §5 also apply to these expressions.
+A state can assign a calculated value to a machine attribute in its entry
+action. Declaring an attribute inside the state still raises a scope error.
+
+An explicitly selected external function takes precedence over the native
+body, including in an initializer. Closed recursive constants can fold
+through Syside. Runtime recursion, sequence parameters, additional outputs
+and imperative steps inside a calculation are unsupported.
 
 ### External functions (`--python`)
 
@@ -866,7 +889,7 @@ The CLI:
    serializes the import in the sismic preamble but does not copy the module,
    because it does not generate a self-contained program like rosetta's `.lf`
    output.
-1. A `calc def` with **no backing function** in the `--python` module fails
+1. A bodyless `calc def` with **no backing function** in the `--python` module fails
    loud, naming the function and the module (not the generic "unsupported
    function" error).
 
@@ -1168,7 +1191,7 @@ plain `bool` port. Fixed-width features use `<stdint.h>` types or `float`
 
 **External functions.** A `calc def` backed by a C artifact (`--c`/`--c_h`,
 `@ForeignArtifact { lang = "C"; ... }` or a `rep ... language "C"` body) is
-called by its plain name. Without any C artifact, it is declared
+called by its plain name. Without a C artifact, a bodyless declaration is emitted as
 `extern` under its qualified name in snake case (`sm15_p_step`) for a
 hand-written C file to define, as in statix. Either way `<base>_types.h`
 holds its prototype, so every call is type-checked. The artifacts ship
