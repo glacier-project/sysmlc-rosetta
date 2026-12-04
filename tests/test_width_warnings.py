@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING
 import pytest
 import syside
 from sysmlc.cli import main
+from sysmlc.errors import UnsupportedConstructError
 from sysmlc.sysml.loading import load_model
 from sysmlc_models._validation.rosetta import _support
 from sysmlc_models.catalog import model_path
@@ -391,6 +392,12 @@ def test_no_warnings_without_fixed_width(
                 external = _support(scenario, TARGETS[target]())
                 if scenario.kind == "part":
                     backend.build_part(model, element, external=external)
+                elif element == "NativeCalculations::Machine":
+                    with pytest.raises(
+                        UnsupportedConstructError,
+                        match="supports root-scope attributes only",
+                    ):
+                        backend.build(model, element, external=external)
                 else:
                     backend.build(model, element, external=external)
     assert len(scenarios) > 50
