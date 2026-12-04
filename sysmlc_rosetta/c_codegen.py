@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Final, override
 import syside
 from sysmlc.codegen.c import CCodeGen
 from sysmlc.errors import UnsupportedConstructError
+from sysmlc.semantics import calculations as calc
 
 from sysmlc_rosetta.c_types import type_name
 from sysmlc_rosetta.codegen import LfActions, PreambleNeeds
@@ -15,6 +16,9 @@ from sysmlc_rosetta.targets.c import CTarget
 from sysmlc_rosetta.width import WIDE_COMPARISON, negated_literal
 
 if TYPE_CHECKING:
+    from sysmlc.semantics.calculations import Call
+    from sysmlc.semantics.statemachine.action_calls import Local
+
     from sysmlc_rosetta.c_types import CTypes
 
 # C gives a bare decimal literal a signed type when this holds it.
@@ -71,6 +75,10 @@ class LfCCodeGen(LfActions, CCodeGen):
             port_signals=port_signals,
             payload_bindings=payload_bindings,
         )
+
+    @override
+    def _action_local_type(self, local: Local) -> tuple[str, str]:
+        return self._types.field_type(local.feature), local.name
 
     @override
     def type_symbol(self, definition: syside.Definition) -> str:
@@ -143,15 +151,16 @@ class LfCCodeGen(LfActions, CCodeGen):
         return f"{source}f" if expr in self._evaluation.single else source
 
     @override
-    def _emit_library_invocation(
-        self, expr: syside.InvocationExpression
-    ) -> tuple[str, bool] | None:
+    def _emit_library_invocation(self, expr: Call) -> tuple[str, bool] | None:
         """Emit a library call; integer ``abs``/``min``/``max`` call helpers.
 
         The helpers, ``static inline`` functions of the types header,
         compute in the call's integer kind and evaluate each argument once.
         """
-        if expr not in self._evaluation.integer_calls:
+        if (
+            not isinstance(expr, syside.InvocationExpression)
+            or expr not in self._evaluation.integer_calls
+        ):
             return super()._emit_library_invocation(expr)
         kind = self._evaluation.kind(expr)
         function = expr.function
@@ -177,7 +186,7 @@ class LfCCodeGen(LfActions, CCodeGen):
         return f"({ctype}){{ {fields} }}"
 
     @override
-    def _emit_invocation(self, expr: syside.InvocationExpression) -> str:
+    def _emit_invocation(self, expr: Call) -> str:
         """Emit a call; an external calc def gets a C prototype.
 
         A calc def a C artifact backs keeps its plain name; without any C
@@ -196,6 +205,7 @@ class LfCCodeGen(LfActions, CCodeGen):
             return call
         name = self._types.declare_function(function, backed=False)
         arguments = ", ".join(
-            self._emit(argument, 0) for argument in expr.arguments.collect()
+            self._emit(argument, 0)
+            for argument in calc.arguments(expr, function)
         )
         return f"{name}({arguments})"
