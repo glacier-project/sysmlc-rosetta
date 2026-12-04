@@ -16,6 +16,7 @@ from sysmlc.codegen.structured import (
     types_import_lines,
 )
 from sysmlc.errors import UnsupportedConstructError
+from sysmlc.semantics.statemachine.action_calls import Local, Step, Write
 from sysmlc.semantics.statemachine.interface import (
     send_receiver_is_own_port,
     send_via_port,
@@ -29,41 +30,13 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
     from sysmlc.codegen.python import PythonCodeGenContext
+    from sysmlc.semantics.calculations import Call
     from sysmlc.semantics.statemachine.signals import SignalCatalog
     from sysmlc.sysml.foreign_artifact.base import ForeignArtifact
 
     from sysmlc_rosetta.program import LfConstraint
     from sysmlc_rosetta.statements import Body
     from sysmlc_rosetta.targets.base import LfTarget
-
-# ---------------------------------------------------------------------------
-# Verified syside node shapes for call-effect transitions (2026-06-15)
-# Fixture: sm-examples/sm14-call-effect/sm14.sysml (sysmlc-models corpus)
-#
-# NOTE: rosetta uses ONLY the assignment-from-call form below. print/log
-# are functions (not actions); a bare perform-call is invalid syside, so
-# the perform-call shapes below are a historical probe finding (since
-# removed from the fixture), NOT generated.
-#
-# Perform-call effect (do logAct where logAct : sysmlc::log { ... }):
-#   t.effect                      -> PerformActionUsage
-#   t.effect.performed_action     -> ActionUsage (the named logAct usage)
-#   performed_action.owned_typings[].type
-#                                 -> ActionDefinition  qn=sysmlc::log
-#   arg bindings on performed_action.owned_features (ReferenceUsage):
-#     feature.feature_value.value -> LiteralString (.value) or
-#                                    FeatureReferenceExpression (.referent)
-#   actions.inline_actions(eff)   -> []  (PerformActionUsage not unwrapped)
-#
-# Assignment-from-calc (do assign x := P::step(x, 0.1)):
-#   t.effect                      -> AssignmentActionUsage
-#   inline_actions(t.effect)[0]   -> AssignmentActionUsage
-#   act.value_expression          -> InvocationExpression
-#   act.value_expression.function -> CalculationDefinition  (not ActionDef)
-#   act.value_expression.arguments[]  (positional):
-#       -> [FeatureReferenceExpression, LiteralRational, …]
-#   FeatureReferenceExpression.referent -> AttributeUsage (qn resolved)
-# ---------------------------------------------------------------------------
 
 
 class PreambleNeeds:
@@ -310,6 +283,29 @@ class LfActions(ExpressionCodeGen):
         self._require_attribute(path.split(".")[0], assign)
         return self._needs.target.var(path)
 
+    def _action_write_target(self, feature: syside.Feature) -> str:
+        slot = feature.name
+        if slot is None:
+            raise ValueError("action target has no name")
+        self._require_attribute(slot, feature)
+        return self._needs.target.var(slot)
+
+    def _action_local_type(self, local: Local) -> tuple[str, str] | None:
+        return None
+
+    def render_step(self, step: Step) -> Body:
+        """Render a finite action step with its call bindings and effect metadata."""
+        gen = self.for_action_step(step)
+        op = step.operation
+        if isinstance(op, Write):
+            text = gen.render_action_write(op)
+            if isinstance(op.target, Local):
+                return (Stmt(text, local=self._action_local_type(op.target)),)
+            name = op.target.name
+            assert name is not None
+            return (Stmt(text, assigns=frozenset((name,))),)
+        return gen.render_statements(op)
+
     def render_statements(self, action: syside.ActionUsage) -> Body:
         """Translate an assignment or send to statements.
 
@@ -439,7 +435,7 @@ class LfActions(ExpressionCodeGen):
         return (lang.schedule(f"{event_name}_act", "0", payload),)
 
     @override
-    def _emit_invocation(self, expr: syside.InvocationExpression) -> str:
+    def _emit_invocation(self, expr: Call) -> str:
         """Emit a library call or an external calc-def calls.
 
         Passing missing functions raise an error.

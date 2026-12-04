@@ -15,15 +15,15 @@ def phase_model() -> syside.Model:
 
 
 @pytest.mark.parametrize("phase", ["entry", "exit", "effect", "do"])
-@pytest.mark.parametrize(
-    "form", ["Reference", "ReferenceLocal", "Subsetting", "Typed", "TypedLocal"]
-)
+@pytest.mark.parametrize("form", ["ReferenceLocal", "Subsetting", "TypedLocal"])
 def test_referenced_phase_action_is_rejected(
     phase_model: syside.Model, phase: str, form: str
 ) -> None:
     # Valid SysML actions must fail explicitly, including typed wrappers
     # whose local statements cannot replace the inherited action body.
-    with pytest.raises(UnsupportedConstructError, match=phase) as error:
+    with pytest.raises(
+        UnsupportedConstructError, match=r"subsetting|additional local"
+    ) as error:
         build_program(phase_model, f"PhaseActions::{phase.title()}{form}")
     machine = resolve(
         phase_model,

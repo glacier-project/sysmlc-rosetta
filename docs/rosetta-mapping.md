@@ -46,13 +46,21 @@ types emits a bare `target Python` and no companion module. See §9.
 
 ## 2. States and hierarchy
 
-Entry, exit and transition-effect actions support inline bodies, including
-shorthand `assign`/`send`, named or anonymous untyped blocks and empty slots.
-Referenced or typed wrappers are rejected with a phase-specific diagnostic,
-even when they contain local statements. Only inline one-shot `do` bodies are
-supported. These are compiler subset limits, not SysML source restrictions.
+Entry, exit, one-shot do and transition effects support inline bodies,
+referenced action usages and usages typed by a single action definition.
+Rosetta expands a finite call into the reaction that performs it, including
+assignments, sends and nested performances. The calling reaction determines
+which machine attributes the action can access (§5).
 
-Inline entry, exit, do and transition-effect bodies without explicit
+A bound input (`in x = expr`) reads the caller expression when used. An
+initialized input (`in x := expr`) samples it at call entry. A bound
+`out` or `inout` shares the caller's storage during the call. Each call
+has its own locals and completed outputs, so a later step can read
+`work.y` even after another call. Single-valued enumeration parameters
+and locals are supported. Recursive calls, suspension and multiple
+activations of the same usage are diagnosed.
+
+Entry, exit, finite do and transition-effect bodies without explicit
 sequencing execute in declaration order. This is a deterministic SysMLC
 convention, not an ordering requirement imposed by SysML declarations. A
 complete explicit unconditional linear sequence of single-occurrence actions
@@ -65,7 +73,7 @@ unsupported; explicit `[1]` multiplicity is accepted.
 
 **Leaf states** become modes. Mode entry is announced on the
 `current_state` output by a `reaction(reset, startup)` whose body also runs
-the state's `entry` actions followed by its inline one-shot `do` actions,
+the state's `entry` actions followed by its one-shot `do` actions,
 using the body-ordering rules above:
 
 ```lf
@@ -107,7 +115,7 @@ the machine's attributes. Actions on substates run inside the child
 reactor, which deliberately sees **no** attributes (§5).
 
 A state's entry finishes before its substates' entries begin, as required
-by entry-before-middle. SysMLC also finishes supported finite inline `do`
+by entry-before-middle. SysMLC also finishes supported finite `do`
 work before activating children, as its serialization policy. Every child
 reactor declares an `_entry_order` input. The parent's entry reaction lists
 it as an effect, and each of the child's mode entry reactions reads it as a
@@ -300,7 +308,7 @@ declared at selection, so target entry happens at the next microstep, as
 for other transitions. From then the whole subtree being left, including
 sibling regions, is inactive: its timers, actions and self-sent events
 cannot start ordinary work after selection. Exit bodies use the existing
-finite inline action subset. Exit sends to a peer machine are delivered.
+finite action subset. Exit sends to a peer machine are delivered.
 When the selected transition leaves the parent's scope, the enclosing exits
 follow the effect, as for deep exits.
 
@@ -746,7 +754,7 @@ design.
 | ------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
 | `in ref` equipment references                                                                                 | belongs with the parts/ports family: equipment becomes a connected reactor                         |
 | nested-parallel regions (a region that is itself `parallel`)                                                  | wrap it in a composite state                                                                       |
-| long-running / non-inline `do` bodies                                                                         | only inline one-shot bodies fuse into entry                                                        |
+| long-running `do` bodies                                                                                      | finite one-shot bodies fuse into entry                                                             |
 | unstable eventless self-loops                                                                                 | would never stabilize — a model error                                                              |
 | state names colliding with generated names (`done`, `current_state`, `completed`, ports)                      | rename the state; plain generated names keep the LF readable                                       |
 | `in` attribute without a default                                                                              | LF reactor parameters require one                                                                  |

@@ -9,7 +9,7 @@ import syside
 from sysmlc.codegen.python import payload_signature
 from sysmlc.codegen.structured import constructed_payload_definition
 from sysmlc.errors import UnsupportedConstructError
-from sysmlc.semantics.statemachine import actions, transitions
+from sysmlc.semantics.statemachine import action_calls, transitions
 from sysmlc.semantics.statemachine.driver import StateMachineDriver
 from sysmlc.semantics.statemachine.facts import (
     AfterTrigger,
@@ -294,6 +294,7 @@ class RosettaBuilder:
         self._deferred: set[tuple[str, str]] = set()
         self._needs_done: set[str] = set()
         self._reactors: list[Reactor] = []
+        self._action_block = 0
 
     # -- TargetBuilder protocol --
 
@@ -797,7 +798,7 @@ class RosettaBuilder:
             ]
         slots += [(_scope_of(t.source), t.effect) for t in self._transitions]
         for scope, slot in slots:
-            for action in actions.inline_actions(slot):
+            for action in action_calls.executable_actions(slot):
                 if not isinstance(action, syside.SendActionUsage):
                     continue
                 event_name, _pairs = payload_signature(action)
@@ -1560,7 +1561,6 @@ class RosettaBuilder:
             entry_body.append(lang.set_flag(EXIT_PENDING_VAR, False))
         entry_body += self._statements(fact.entry_action, gen)
         if fact.do_action is not None:
-            actions.require_inline_one_shot(fact.do_action)
             entry_body += self._statements(fact.do_action, gen)
 
         multi = (
@@ -2107,7 +2107,6 @@ class RosettaBuilder:
                 # exit runs in the completion join when the region is ready.
                 entry_body += self._statements(region.entry_action, gen)
                 if region.do_action is not None:
-                    actions.require_inline_one_shot(region.do_action)
                     entry_body += self._statements(region.do_action, gen)
                 # Render even without a completion path, to validate it.
                 region_exits.append(self._statements(region.exit_action, gen))
@@ -2821,7 +2820,6 @@ class RosettaBuilder:
         for fact in (root, *(regions or ())):
             body += self._statements(fact.entry_action, gen)
             if fact.do_action is not None:
-                actions.require_inline_one_shot(fact.do_action)
                 body += self._statements(fact.do_action, gen)
         out: list[Reaction] = []
         if body:
@@ -2835,14 +2833,15 @@ class RosettaBuilder:
         return out
 
     def _statements(
-        self,
-        action: syside.ActionUsage | None,
-        codegen: LfCodeGen,
+        self, action: syside.ActionUsage | None, codegen: LfCodeGen
     ) -> Body:
+        self._action_block += 1
         return tuple(
             node
-            for candidate in actions.inline_actions(action)
-            for node in codegen.render_statements(candidate)
+            for step in action_calls.action_steps(
+                action, f"_sysmlc_call_{self._action_block}_"
+            )
+            for node in codegen.render_step(step)
         )
 
 
