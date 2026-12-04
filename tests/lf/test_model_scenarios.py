@@ -4,6 +4,7 @@ import os
 from typing import TYPE_CHECKING
 
 import pytest
+from sysmlc.errors import UnsupportedConstructError
 from sysmlc_models.catalog import iter_models, model_path
 from sysmlc_models.scenarios import SCENARIOS
 from sysmlc_models.validation import (
@@ -30,7 +31,22 @@ _TARGETS = [
 @pytest.mark.parametrize("backend", _TARGETS)
 @pytest.mark.parametrize(
     "scenario",
-    [s for s in SCENARIOS if "rosetta" in s.backends],
+    [
+        pytest.param(
+            s,
+            marks=pytest.mark.xfail(
+                s.element == "NativeCalculations::Machine",
+                reason="scenario requires state-local attribute storage",
+                raises=pytest.RaisesExc(
+                    UnsupportedConstructError,
+                    match="supports root-scope attributes only",
+                ),
+                strict=True,
+            ),
+        )
+        for s in SCENARIOS
+        if "rosetta" in s.backends
+    ],
     ids=lambda s: s.name,
 )
 def test_shared_model_scenario(
