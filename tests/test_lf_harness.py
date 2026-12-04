@@ -12,8 +12,11 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
+from dataclasses import replace
 from typing import TYPE_CHECKING
 
+import pytest
+from sysmlc.backends.base import OutputOptions
 from sysmlc.sysml.foreign_artifact.base import (
     ForeignArtifact,
     resolve_foreign_artifact,
@@ -31,6 +34,8 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from sysmlc.values import ValueNode
+
+    from sysmlc_rosetta.targets.base import LfTarget
 
 HARNESS = """target Python {{
   fast: true,
@@ -277,3 +282,105 @@ def run_part(
         env=env,
     )
     return process.stderr, process.returncode
+
+
+def execute_observing(
+    tmp_path: Path,
+    program: LfProgram,
+    target: LfTarget,
+    *,
+    mode_name: str,
+    attributes: set[str],
+    main_instances: str | None = None,
+) -> subprocess.CompletedProcess[str]:
+    uc = target.name == "uc"
+    types = {
+        v.name: v.type
+        for v in (*program.reactor.parameters, *program.reactor.state_vars)
+    }
+    modes = tuple(
+        replace(
+            mode,
+            reactions=(
+                replace(
+                    mode.reactions[0],
+                    body=(
+                        *mode.reactions[0].body,
+                        *target.render(
+                            tuple(
+                                target.observe_value(name, types[name])
+                                for name in types
+                                if name in attributes
+                            )
+                        ),
+                    ),
+                ),
+                *mode.reactions[1:],
+            ),
+        )
+        if mode.name == mode_name
+        else mode
+        for mode in program.reactor.modes
+    )
+    program = replace(
+        program,
+        reactors=(
+            *program.reactors[:-1],
+            replace(program.reactor, modes=modes),
+        ),
+        preamble=(*program.preamble, "import json")
+        if target.name == "python"
+        else program.preamble,
+        target_options=(
+            *program.target_options,
+            ("fast", "true"),
+            ("timeout", "10 msec"),
+            *(() if uc else (("workers", "4"),)),
+        ),
+    )
+    return execute_program(
+        tmp_path, program, target.name, main_instances=main_instances
+    )
+
+
+def execute_program(
+    tmp_path: Path,
+    program: LfProgram,
+    target_name: str,
+    *,
+    main_instances: str | None = None,
+) -> subprocess.CompletedProcess[str]:
+    """Compile a complete program with the selected LF toolchain and run it."""
+    uc = target_name == "uc"
+    if uc and not os.environ.get("REACTOR_UC_PATH"):
+        pytest.skip("set REACTOR_UC_PATH to a built reactor-uc checkout")
+    src = tmp_path if uc else tmp_path / "src"
+    src.mkdir(exist_ok=True)
+    written = RosettaBackend(target=target_name).write(
+        program, OutputOptions(src, basename="Observed")
+    )
+    source = next(path for path in written if path.suffix in {".lf", ".ulf"})
+    if main_instances is not None:
+        body = source.read_text()
+        default_instance = f"  m = new {program.reactor.name}()"
+        assert body.count(default_instance) == 1
+        source.write_text(body.replace(default_instance, main_instances))
+    commands = (
+        (
+            ["cmake", "-S", str(src), "-B", str(tmp_path / "build")],
+            ["cmake", "--build", str(tmp_path / "build")],
+        )
+        if uc
+        else (["lfc", str(source)],)
+    )
+    for command in commands:
+        compiled = subprocess.run(
+            command, capture_output=True, text=True, timeout=600 if uc else 120
+        )
+        assert compiled.returncode == 0, compiled.stdout + compiled.stderr
+    return subprocess.run(
+        [str(tmp_path / "bin" / "Observed")],
+        capture_output=True,
+        text=True,
+        timeout=120 if uc else 30,
+    )
