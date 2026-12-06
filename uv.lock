@@ -1264,7 +1264,7 @@ wheels = [
 [[package]]
 name = "sysmlc"
 version = "0.0.0"
-source = { git = "https://github.com/glacier-project/sysmlc-core?branch=main#f308bf0ff864316e352de398a9b520a756e44af7" }
+source = { git = "https://github.com/glacier-project/sysmlc-core?branch=main#e64a4a0cf95eb1ad2b217d0ac8c65ce37dc860f0" }
 dependencies = [
     { name = "pyyaml" },
     { name = "syside" },
@@ -1281,12 +1281,12 @@ source = { git = "https://github.com/glacier-project/sysmlc-library?branch=main#
 [[package]]
 name = "sysmlc-models"
 version = "0.0.0"
-source = { git = "https://github.com/glacier-project/sysmlc-models?branch=main#2fd5ba2d4ed31ace433584b20cec07b0279bc1a5" }
+source = { git = "https://github.com/glacier-project/sysmlc-models?branch=main#f26bf6c34c7c8ad356ce39e67b15818c3c7f9459" }
 
 [[package]]
 name = "sysmlc-quake"
 version = "0.0.0"
-source = { git = "https://github.com/glacier-project/sysmlc-quake?branch=main#e02a7644c5edae1f1be5422b3d680b82bae0d247" }
+source = { git = "https://github.com/glacier-project/sysmlc-quake?branch=main#e1b3917d615e15fa24304ca3153b772379f63a90" }
 dependencies = [
     { name = "sismic" },
     { name = "syside" },
