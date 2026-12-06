@@ -4,12 +4,12 @@ import tempfile
 from pathlib import Path
 
 import pytest
-from sismic.interpreter import Interpreter
 from sismic.io import import_from_yaml
 from sysmlc.errors import UnsupportedConstructError
 from sysmlc.semantics.statemachine.driver import StateMachineDriver
 from sysmlc.sysml.loading import load_model
 from sysmlc_quake.builder import build_statechart
+from sysmlc_quake.runtime import Interpreter
 from sysmlc_quake.serialize import to_yaml as quake_to_yaml
 
 from sysmlc_rosetta.builder import RosettaBuilder, build_program
