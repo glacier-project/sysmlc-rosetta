@@ -217,7 +217,7 @@ def test_ready_regions_exit_before_triggered_parent_guard(
 
 
 @pytest.mark.lf
-def test_peer_completion_does_not_exit_unfinished_peer(
+def test_peer_continues_after_parallel_root_completion(
     tmp_path: Path,
 ) -> None:
     logs, returncode = run_part(
@@ -229,10 +229,9 @@ def test_peer_completion_does_not_exit_unfinished_peer(
     )
     assert returncode == 0, logs
     marks = _marks(logs)
-    # The finisher's region-exit send reaches the waiter before the global
-    # stop; the waiter is still running, so its root exit never executes.
     assert marks == [
         "finisher.work.exit",
         "finisher.exit",
         "waiter.waiting.exit",
+        "waiter.exit",
     ]

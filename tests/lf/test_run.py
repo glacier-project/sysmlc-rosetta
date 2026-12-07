@@ -234,8 +234,7 @@ def test_multi_exhibit_part_runs_and_passes_verdict(tmp_path: Path) -> None:
     # PartMulti::sys contains one part `rig : Rig` where Rig exhibits both
     # PlantBehavior and TesterBehavior. The tester sends Ping after 0.1 s,
     # the plant receives it (name-based cross-wiring inside Rig), replies
-    # with Pong, and the tester reaches `done` (verdict == 0 → request_stop
-    # → exit 0).  Verifies that compose_exhibits wires the internal signals
+    # with Pong, and the tester reaches `done` with verdict 0.  Verifies that compose_exhibits wires the internal signals
     # and the program compiles and runs cleanly.
     logs, rc = run_part(
         tmp_path,

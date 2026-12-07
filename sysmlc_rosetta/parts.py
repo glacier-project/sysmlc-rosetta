@@ -110,7 +110,11 @@ def compose_exhibits(
         result = driver.run(
             qn,
             RosettaBuilder(
-                _simple(qn), peer_accepts=peer_acc, needs=needs, source_qn=qn
+                _simple(qn),
+                peer_accepts=peer_acc,
+                needs=needs,
+                source_qn=qn,
+                stop_on_completion=False,
             ),
         )
         assert isinstance(result, LfProgram)
@@ -365,6 +369,7 @@ def _build_reactors(
                 peer_accepts=frozenset(union[def_name]),
                 needs=needs,
                 observe=True,
+                stop_on_completion=False,
                 source_qn=behavior_qn,
             ),
         )
