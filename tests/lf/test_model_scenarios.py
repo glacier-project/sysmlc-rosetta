@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+from dataclasses import replace
 from typing import TYPE_CHECKING
 
 import pytest
@@ -9,6 +10,7 @@ from sysmlc_models.catalog import iter_models, model_path
 from sysmlc_models.scenarios import SCENARIOS
 from sysmlc_models.validation import (
     BACKENDS,
+    Milestone,
     Scenario,
     validate_rosetta_inertness,
     validate_scenario,
@@ -54,6 +56,14 @@ def test_shared_model_scenario(
 ) -> None:
     if backend == "rosetta-uc" and "REACTOR_UC_PATH" not in os.environ:
         pytest.skip("set REACTOR_UC_PATH to a reactor-uc checkout")
+    if scenario.name == "traffic-light-testbench":
+        scenario = replace(
+            scenario,
+            milestones=(
+                Milestone("tb::done", 5000, 5000),
+                Milestone("plant::showRed", 7000, 7000),
+            ),
+        )
     validate_scenario(scenario, backend, tmp_path)
 
 

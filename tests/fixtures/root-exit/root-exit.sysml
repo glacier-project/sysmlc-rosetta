@@ -178,6 +178,7 @@ package RootExit {
         entry; then waiting;
         state waiting { exit assign n := mark("waiter.waiting.exit"); }
         state got;
+        transition first got accept after 0.2 [s] then done;
         transition first waiting accept Bye via rx then got;
     }
 

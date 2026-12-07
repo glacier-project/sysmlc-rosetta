@@ -33,7 +33,7 @@ sysmlc rosetta build showcase/microwave -e Microwave::Microwave -o out/
 | `attribute`                                  | LF state variable (or reactor parameter when `in`)                                         |
 | `assert constraint`                          | Python `assert` checks woven into the machine reactor                                      |
 | `send` effect                                | self-scheduled `logical action` `<Sig>_act`                                                |
-| `then done`                                  | `request_stop()` at the root; `completed` output in a child                                |
+| `then done`                                  | local completion in a composition; standalone root stops; child signals `completed`                                |
 | enums / item defs / composite attribute defs | Python `Enum` / `@dataclass` classes in a generated `<basename>_types.py` companion module |
 
 The `.lf` carries the reactor classes (innermost first — lfc wants
@@ -533,8 +533,8 @@ override aborts at startup.
 Context-sensitive:
 
 - **Root scope**: a synthesized final mode `done` announces itself, runs
-  the root's own `exit` action, and calls `request_stop()` — the program
-  winds down. The root exit runs only on this completion, after the
+  the root's own `exit` action, and finishes the machine. Only a standalone
+  machine requests program shutdown. In a composition, peers continue. The root exit runs only on this completion, after the
   completing transition's source exit and effect.
 - **Child scope** (composite or region): the `done` mode announces itself
   and sets the reactor's `completed` output instead; the parent reacts per
@@ -547,10 +547,9 @@ Context-sensitive:
   same tag and without waiting for unfinished siblings. Regions completing
   at the same tag exit in declaration order, a SysMLC deterministic
   refinement. A tag includes the logical time and microstep. Once every region is
-  finalized, the join runs the root's `exit` action and calls
-  `request_stop()`. A partial join runs no root exit.
-- Host shutdown (a run timeout, an empty event queue or a peer machine's
-  `request_stop()`) only ends observation: it never runs a root or region
+  finalized, the join runs the root's `exit` action. As above, only a
+  standalone machine requests shutdown. A partial join runs no root exit.
+- Host shutdown (a run timeout or an empty event queue) only ends observation: it never runs a root or region
   exit or interrupts active descendants, so a machine still waiting for
   input is not exited. A root or
   parallel-root region exit without a completion path is still checked against the
@@ -715,8 +714,8 @@ instantiates it.
 
 **Verdicts need no roles.** An `assert constraint` violation in *either*
 machine aborts the run with exit 1 naming the constraint (an `AssertionError`
-in an LF Python reaction kills the program); either machine's root
-`then done` → `request_stop()` ends the run. A common idiom is a `fail`
+in an LF Python reaction kills the program). Reaching `done` finishes
+only that machine. A common idiom is a `fail`
 state assigning `verdict := 1` under
 `assert constraint testPassed { verdict == 0 }`, with `then done` on the
 happy path.

@@ -163,8 +163,8 @@ class RosettaBuilder:
     reactor class; its direct child states become modes. A composite child's
     mode instantiates the child's reactor and forwards accepted signals down;
     a parallel child's mode instantiates one reactor per region. ``then
-    done`` is context-sensitive: the root runs its exit and requests stop
-    (host shutdown alone never runs it), a child sets its
+    done`` is context-sensitive: the root runs its exit and only a standalone machine
+    requests stop. A child sets its
     ``completed`` output, and an eventless transition out of a composite
     fires on that port (completion semantics). Transitions escaping a scope
     raise dedicated ``exit_<k>`` outputs that enclosing scopes resolve or
@@ -194,6 +194,7 @@ class RosettaBuilder:
         peer_accepts: frozenset[str] = frozenset(),
         needs: PreambleNeeds | None = None,
         observe: bool = False,
+        stop_on_completion: bool = True,
         source_qn: str | None = None,
     ) -> None:
         """Initialize the builder.
@@ -206,6 +207,7 @@ class RosettaBuilder:
             observe: When True, log each state's entry and exit at debug
                 level (opt-in; the part assembler sets it). Off by
                 default, so existing build paths emit byte-identical output.
+            stop_on_completion: Whether root completion ends the LF run.
             source_qn: Qualified name of the original SysML state definition.
                 Defaults to the reactor name for manually supplied facts.
         """
@@ -213,6 +215,7 @@ class RosettaBuilder:
         self._source_qn = source_qn if source_qn is not None else name
         self._peer_accepts = peer_accepts
         self._observe = observe
+        self._stop_on_completion = stop_on_completion
         self._constraints: list[ConstraintFact] = []
         self._needs = needs if needs is not None else PreambleNeeds()
         self._target: LfTarget = self._needs.target
@@ -265,7 +268,7 @@ class RosettaBuilder:
         #   identity-equal to _port_sigs today (named separately because
         #   use sites read "interface rule" vs "codegen rule").
         self._omitted_inputs: frozenset[str] = frozenset()
-        self._root_exit: Body = ()
+        self._root_completion: Body = ()
         # Populated during assembly:
         self._exit_ports: dict[str, dict[str, str]] = {}
         self._deferred: set[tuple[str, str]] = set()
@@ -380,7 +383,11 @@ class RosettaBuilder:
         self._codegen = self._make_codegen(self._attribute_names)
         # Rendered even without a completion path so an unsupported root
         # exit is still diagnosed.
-        self._root_exit = self._statements(root.exit_action, self._codegen)
+        self._root_completion = self._statements(
+            root.exit_action, self._codegen
+        )
+        if self._stop_on_completion:
+            self._root_completion += (self._target.request_stop(),)
         if root.kind is StateKind.PARALLEL:
             machine = self._parallel_root_reactor(root)
         elif root.kind is StateKind.COMPOSITE:
@@ -1174,7 +1181,7 @@ class RosettaBuilder:
 
         The machine has no modes; completion is a join over all regions'
         ``completed`` ports that runs each completing region's exit, then,
-        once all regions are finalized, the root's exit and requests stop.
+        once all regions have finalized, runs the root completion actions.
         """
         regions = self._regions(root)
         sent = list(self._sent_by_scope.get("", {}))
@@ -1233,12 +1240,13 @@ class RosettaBuilder:
                     (*region_exit, lang.set_flag(flag, True)),
                 )
             )
-        join_body.append(
-            nest(
-                lang.all_of([lang.var(flag) for flag in flags]),
-                (*self._root_exit, lang.request_stop()),
+        if self._root_completion:
+            join_body.append(
+                nest(
+                    lang.all_of([lang.var(flag) for flag in flags]),
+                    self._root_completion,
+                )
             )
-        )
         # Unwritten LF ports cannot be read by Python reactions. Keep the
         # missing region's flag false so a partial completion cannot join.
         if completing_regions:
@@ -2838,13 +2846,13 @@ class RosettaBuilder:
         return body, tuple(effects)
 
     def _done_mode(self, scope: str, sent: list[str]) -> Mode:
-        """The final mode: the root exits and stops; a child completes."""
+        """Announce completion and run the enclosing scope's final actions."""
         lang = self._target
         is_root = scope == ""
         body: list[Node] = [lang.announce(DONE_MODE, scope.replace("::", "."))]
         effects = [OUTPUT_PORT]
         if is_root:
-            body += [*self._root_exit, lang.request_stop()]
+            body.extend(self._root_completion)
         else:
             body.append(lang.set_port(COMPLETED_PORT, lang.boolean(True)))
             effects.append(COMPLETED_PORT)
