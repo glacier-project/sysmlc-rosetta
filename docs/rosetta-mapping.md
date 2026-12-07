@@ -33,7 +33,7 @@ sysmlc rosetta build showcase/microwave -e Microwave::Microwave -o out/
 | `attribute`                                  | LF state variable (or reactor parameter when `in`)                                         |
 | `assert constraint`                          | Python `assert` checks woven into the machine reactor                                      |
 | `send` effect                                | self-scheduled `logical action` `<Sig>_act`                                                |
-| `then done`                                  | local completion in a composition; standalone root stops; child signals `completed`                                |
+| `then done`                                  | local completion in a composition; standalone root stops; child signals `completed`        |
 | enums / item defs / composite attribute defs | Python `Enum` / `@dataclass` classes in a generated `<basename>_types.py` companion module |
 
 The `.lf` carries the reactor classes (innermost first — lfc wants
